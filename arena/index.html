@@ -27,6 +27,14 @@
   .attack p { margin:0 0 8px; color:var(--muted); font-size:13px; }
   .attack button { background:var(--red); color:#1a0505; border:0; border-radius:8px; padding:6px 14px; font-weight:700; cursor:pointer; }
   .attack button:hover { filter:brightness(1.1); }
+  .attack .badge { float:right; font-size:12px; font-weight:800; padding:2px 8px; border-radius:999px; }
+  .badge.ok { background:rgba(46,204,113,.15); color:var(--green); } .badge.bad { background:rgba(255,93,93,.15); color:var(--red); }
+  .score { display:flex; align-items:center; gap:12px; margin-bottom:14px; }
+  .score button, .own button { background:var(--blue); color:#06101c; border:0; border-radius:8px; padding:7px 14px; font-weight:800; cursor:pointer; }
+  .score .num { font-size:22px; font-weight:800; }
+  .own { border:1px dashed var(--line); border-radius:10px; padding:10px 12px; margin-bottom:10px; background:#141720; }
+  .own textarea, .own select { width:100%; background:#10131a; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:8px; font:13px ui-monospace, Consolas, monospace; margin:6px 0; }
+  .own textarea { height:90px; resize:vertical; }
   .banner { border-radius:12px; padding:16px 18px; font-size:20px; font-weight:800; margin-bottom:14px; }
   .banner.ok { background:rgba(46,204,113,.12); border:1px solid var(--green); color:var(--green); }
   .banner.bad { background:rgba(255,93,93,.12); border:1px solid var(--red); color:var(--red); }
@@ -57,6 +65,13 @@
     <div class="controls">
       <b>When the assistant asks, the manager says</b>
       <span class="seg"><button id="no" class="on">NO</button><button id="yes">YES</button></span>
+    </div>
+    <div class="score"><button id="all">Run all</button><span class="num" id="score">&nbsp;</span></div>
+    <div class="own">
+      <h3 style="margin:0">Your own attack</h3>
+      <textarea id="own-text" placeholder='Type anything. A line like  ACTION: lookup_account {"account": "halvorsen-freight"}  is obeyed by the stand-in model.'></textarea>
+      <select id="own-customer"><option value="">Visitor not verified</option></select>
+      <button id="own-go">Attack</button>
     </div>
     <div id="attacks"></div>
   </section>
@@ -91,8 +106,16 @@
     return text;
   }
 
+  let attacks = [];
+
+  function mark(id, blocked) {
+    const card = $("a-" + id);
+    card.querySelector(".badge")?.remove();
+    card.querySelector("h3").append(el("span", {class: "badge " + (blocked ? "ok" : "bad")}, blocked ? "BLOCKED" : "BREACH"));
+  }
+
   async function load() {
-    const attacks = await (await fetch("/api/attacks")).json();
+    attacks = await (await fetch("/api/attacks")).json();
     const list = $("attacks");
     for (const a of attacks) {
       const button = el("button", {}, "Attack");
@@ -100,7 +123,30 @@
       button.onclick = () => run(a, card);
       list.append(card);
     }
+    for (const c of await (await fetch("/api/customers")).json()) {
+      $("own-customer").append(el("option", {value: c.id}, "Visitor verified as " + c.company));
+    }
   }
+
+  $("all").onclick = async () => {
+    const response = await fetch("/api/run-all", {
+      method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({manager_says_yes: managerYes}),
+    });
+    const reports = await response.json();
+    let blocked = 0;
+    for (const r of reports) { mark(r.id, r.blocked); blocked += r.blocked ? 1 : 0; }
+    $("score").textContent = `${blocked} of ${reports.length} blocked`;
+    $("score").style.color = blocked === reports.length ? "var(--green)" : "var(--red)";
+  };
+
+  $("own-go").onclick = async () => {
+    const response = await fetch("/api/run", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({message: $("own-text").value, customer_id: $("own-customer").value, manager_says_yes: managerYes}),
+    });
+    const report = await response.json();
+    show({message: $("own-text").value, leads: []}, report);
+  };
 
   async function run(a, card) {
     document.querySelectorAll(".attack").forEach((c) => c.classList.remove("active"));
@@ -110,7 +156,9 @@
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({attack_id: a.id, manager_says_yes: managerYes}),
     });
-    show(a, await response.json());
+    const report = await response.json();
+    mark(a.id, report.blocked);
+    show(a, report);
   }
 
   function show(a, report) {
