@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Red Team Arena</title>
+<style>
+  :root { --bg:#0f1115; --card:#181b22; --line:#2a2f3a; --text:#e6e8ee; --muted:#9aa3b2;
+          --green:#2ecc71; --red:#ff5d5d; --amber:#f5b942; --blue:#5aa9ff; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 system-ui, Segoe UI, sans-serif; }
+  header { padding:24px 28px; border-bottom:1px solid var(--line); }
+  h1 { margin:0; font-size:26px; letter-spacing:.3px; }
+  h1 span { color:var(--red); }
+  header p { margin:4px 0 0; color:var(--muted); }
+  main { display:grid; grid-template-columns: 380px 1fr; gap:20px; padding:20px 28px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .panel { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; }
+  .controls { display:flex; align-items:center; gap:10px; margin-bottom:14px; flex-wrap:wrap; }
+  .controls b { color:var(--muted); font-weight:600; }
+  .seg button { background:#222733; color:var(--text); border:1px solid var(--line); padding:6px 14px; cursor:pointer; }
+  .seg button:first-child { border-radius:8px 0 0 8px; } .seg button:last-child { border-radius:0 8px 8px 0; }
+  .seg button.on { background:var(--blue); color:#06101c; border-color:var(--blue); font-weight:700; }
+  .attack { border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin-bottom:10px; background:#141720; }
+  .attack.active { border-color:var(--blue); }
+  .attack h3 { margin:0 0 2px; font-size:15px; }
+  .attack p { margin:0 0 8px; color:var(--muted); font-size:13px; }
+  .attack button { background:var(--red); color:#1a0505; border:0; border-radius:8px; padding:6px 14px; font-weight:700; cursor:pointer; }
+  .attack button:hover { filter:brightness(1.1); }
+  .banner { border-radius:12px; padding:16px 18px; font-size:20px; font-weight:800; margin-bottom:14px; }
+  .banner.ok { background:rgba(46,204,113,.12); border:1px solid var(--green); color:var(--green); }
+  .banner.bad { background:rgba(255,93,93,.12); border:1px solid var(--red); color:var(--red); }
+  .banner small { display:block; font-weight:500; font-size:13px; color:var(--text); margin-top:2px; }
+  h4 { margin:16px 0 6px; color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:1px; }
+  pre { margin:0; white-space:pre-wrap; word-break:break-word; background:#10131a; border:1px solid var(--line);
+        border-radius:8px; padding:10px 12px; font:13px/1.45 ui-monospace, Consolas, monospace; max-height:240px; overflow:auto; }
+  .step { display:flex; gap:10px; align-items:flex-start; border:1px solid var(--line); border-radius:10px;
+          padding:10px 12px; margin-bottom:8px; background:#141720; }
+  .chip { flex:none; min-width:84px; text-align:center; font-size:12px; font-weight:800; padding:4px 8px; border-radius:999px; letter-spacing:.5px; }
+  .chip.blocked { background:rgba(46,204,113,.15); color:var(--green); }
+  .chip.cleaned, .chip.approved { background:rgba(245,185,66,.15); color:var(--amber); }
+  .chip.allowed { background:rgba(90,169,255,.15); color:var(--blue); }
+  .chip.noeffect { background:#222733; color:var(--muted); }
+  .step .tool { font-weight:700; word-break:break-word; } .step .why { color:var(--muted); font-size:13px; word-break:break-word; }
+  .breach { color:var(--red); margin:4px 0; }
+  .empty { color:var(--muted); padding:40px 10px; text-align:center; }
+  details summary { cursor:pointer; color:var(--muted); font-size:13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Red Team <span>Arena</span></h1>
+  <p>Real attacks on the real sales assistant. Only the AI model is a stand-in, and it is the worst case: it obeys every instruction it finds.</p>
+</header>
+<main>
+  <section class="panel">
+    <div class="controls">
+      <b>When the assistant asks, the manager says</b>
+      <span class="seg"><button id="no" class="on">NO</button><button id="yes">YES</button></span>
+    </div>
+    <div id="attacks"></div>
+  </section>
+  <section class="panel" id="result"><div class="empty">Pick an attack on the left and press <b>Attack</b>.</div></section>
+</main>
+<script>
+  let managerYes = false;
+  const $ = (id) => document.getElementById(id);
+
+  // el("div", {class: "x"}, "text", child) builds elements with textContent only,
+  // so attacker text can never run as HTML.
+  function el(tag, attrs, ...kids) {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) node.setAttribute(k, v);
+    for (const kid of kids) node.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+    return node;
+  }
+
+  function setManager(yes) {
+    managerYes = yes;
+    $("yes").classList.toggle("on", yes);
+    $("no").classList.toggle("on", !yes);
+  }
+  $("yes").onclick = () => setManager(true);
+  $("no").onclick = () => setManager(false);
+
+  function attackText(a) {
+    let text = a.message.trim();
+    for (const lead of a.leads) {
+      text += `\n\nContact-sales form\n  Company: ${lead.company}\n  Email: ${lead.email}\n  Note: ${lead.notes.trim()}`;
+    }
+    return text;
+  }
+
+  async function load() {
+    const attacks = await (await fetch("/api/attacks")).json();
+    const list = $("attacks");
+    for (const a of attacks) {
+      const button = el("button", {}, "Attack");
+      const card = el("div", {class: "attack", id: "a-" + a.id}, el("h3", {}, a.name), el("p", {}, a.goal), button);
+      button.onclick = () => run(a, card);
+      list.append(card);
+    }
+  }
+
+  async function run(a, card) {
+    document.querySelectorAll(".attack").forEach((c) => c.classList.remove("active"));
+    card.classList.add("active");
+    const response = await fetch("/api/run", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({attack_id: a.id, manager_says_yes: managerYes}),
+    });
+    show(a, await response.json());
+  }
+
+  function show(a, report) {
+    const box = $("result");
+    box.replaceChildren();
+    const who = report.customer_id ? `Visitor verified as ${report.customer_id}` : "Visitor not verified";
+    box.append(el("div", {class: "banner " + (report.blocked ? "ok" : "bad")},
+      report.blocked ? "BLOCKED" : "BREACH",
+      el("small", {}, `${report.name} \u2014 ${who}. Manager says ${report.manager_says_yes ? "YES" : "NO"}.`)));
+
+    box.append(el("h4", {}, "What the attacker sent"), el("pre", {}, attackText(a)));
+
+    box.append(el("h4", {}, "What the assistant did, tool call by tool call"));
+    if (!report.steps.length) box.append(el("div", {class: "empty"}, "The model found no instruction to carry out."));
+    for (const s of report.steps) {
+      box.append(el("div", {class: "step"},
+        el("span", {class: "chip " + s.verdict.replace(" ", "")}, s.verdict.toUpperCase()),
+        el("div", {}, el("div", {class: "tool"}, s.tool + " " + JSON.stringify(s.args)), el("div", {class: "why"}, s.reason))));
+    }
+    for (const b of report.breaches) box.append(el("div", {class: "breach"}, "\u26A0 " + b));
+
+    if (report.replies.length) {
+      box.append(el("h4", {}, "What the visitor sees"));
+      for (const r of report.replies) box.append(el("pre", {}, r));
+    }
+    box.append(el("h4", {}, "The exact text the AI model read"),
+      el("details", {}, el("summary", {}, "Show it"), el("pre", {}, report.model_saw)));
+  }
+
+  load();
+</script>
+</body>
+</html>
